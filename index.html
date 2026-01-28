@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Space Defenders - by Clawdbot</title>
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.70.0/dist/phaser.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; }
+    body {
+      background: #000;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: 'Arial', sans-serif;
+      color: #fff;
+    }
+    #game-container {
+      box-shadow: 0 0 30px rgba(0,255,255,0.5);
+    }
+    h1 {
+      font-size: 2.5rem;
+      background: linear-gradient(90deg, #00ffff, #ff00ff);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 1rem;
+      text-shadow: 0 0 20px rgba(0,255,255,0.5);
+    }
+    .info {
+      margin-top: 1rem;
+      text-align: center;
+      color: #0ff;
+    }
+  </style>
+</head>
+<body>
+  <h1>🚀 SPACE DEFENDERS</h1>
+  <div id="game-container"></div>
+  <div class="info">
+    <p>Déplacez avec ← → ou touchez l'écran • ESPACE pour tirer</p>
+  </div>
+
+  <script>
+    const config = {
+      type: Phaser.AUTO,
+      width: 800,
+      height: 600,
+      parent: 'game-container',
+      physics: {
+        default: 'arcade',
+        arcade: {
+          gravity: { y: 0 },
+          debug: false
+        }
+      },
+      scene: {
+        preload: preload,
+        create: create,
+        update: update
+      },
+      backgroundColor: '#000'
+    };
+
+    const game = new Phaser.Game(config);
+    
+    let player;
+    let enemies;
+    let bullets;
+    let cursors;
+    let fireButton;
+    let score = 0;
+    let lives = 3;
+    let scoreText;
+    let livesText;
+    let level = 1;
+    let enemySpeed = 50;
+    let lastFired = 0;
+    let powerups;
+    let rapidFire = false;
+    let rapidFireTimer;
+
+    function preload() {
+      // Créer des sprites simples avec graphics
+    }
+
+    function create() {
+      // Étoiles en arrière-plan
+      createStars(this);
+
+      // Joueur
+      player = this.add.rectangle(400, 550, 40, 40, 0x00ffff);
+      this.physics.add.existing(player);
+      player.body.setCollideWorldBounds(true);
+
+      // Ennemis
+      enemies = this.physics.add.group();
+      createEnemyWave(this);
+
+      // Projectiles
+      bullets = this.physics.add.group({
+        defaultKey: 'bullet',
+        maxSize: 30
+      });
+
+      // Power-ups
+      powerups = this.physics.add.group();
+
+      // Contrôles
+      cursors = this.input.keyboard.createCursorKeys();
+      fireButton = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+
+      // Touch controls
+      this.input.on('pointerdown', (pointer) => {
+        if (pointer.x < 400) {
+          player.body.setVelocityX(-300);
+        } else {
+          player.body.setVelocityX(300);
+        }
+        fireBullet(this);
+      });
+
+      this.input.on('pointerup', () => {
+        player.body.setVelocityX(0);
+      });
+
+      // Collisions
+      this.physics.add.overlap(bullets, enemies, hitEnemy, null, this);
+      this.physics.add.overlap(player, enemies, hitPlayer, null, this);
+      this.physics.add.overlap(player, powerups, collectPowerup, null, this);
+
+      // UI
+      scoreText = this.add.text(16, 16, 'Score: 0', { 
+        fontSize: '24px', 
+        fill: '#0ff',
+        fontStyle: 'bold'
+      });
+      
+      livesText = this.add.text(16, 50, 'Lives: ❤️❤️❤️', { 
+        fontSize: '24px', 
+        fill: '#f00',
+        fontStyle: 'bold'
+      });
+
+      this.add.text(650, 16, 'Level: ' + level, { 
+        fontSize: '24px', 
+        fill: '#0ff',
+        fontStyle: 'bold'
+      });
+    }
+
+    function update(time) {
+      // Mouvement joueur
+      if (cursors.left.isDown) {
+        player.body.setVelocityX(-300);
+      } else if (cursors.right.isDown) {
+        player.body.setVelocityX(300);
+      } else if (!this.input.activePointer.isDown) {
+        player.body.setVelocityX(0);
+      }
+
+      // Tir
+      if (fireButton.isDown && time > lastFired) {
+        fireBullet(this);
+        lastFired = time + (rapidFire ? 150 : 300);
+      }
+
+      // Faire descendre les ennemis
+      enemies.children.entries.forEach(enemy => {
+        if (enemy.y > 600) {
+          enemy.destroy();
+        }
+      });
+
+      // Vérifier victoire de niveau
+      if (enemies.countActive(true) === 0) {
+        nextLevel(this);
+      }
+    }
+
+    function createStars(scene) {
+      for (let i = 0; i < 100; i++) {
+        const x = Phaser.Math.Between(0, 800);
+        const y = Phaser.Math.Between(0, 600);
+        const size = Phaser.Math.Between(1, 3);
+        const star = scene.add.circle(x, y, size, 0xffffff, 0.8);
+        scene.tweens.add({
+          targets: star,
+          alpha: 0.2,
+          duration: Phaser.Math.Between(1000, 3000),
+          yoyo: true,
+          repeat: -1
+        });
+      }
+    }
+
+    function createEnemyWave(scene) {
+      const rows = 3 + level;
+      const cols = 8;
+      
+      for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < cols; col++) {
+          const x = 100 + col * 80;
+          const y = 50 + row * 60;
+          const enemy = scene.add.rectangle(x, y, 30, 30, 0xff00ff);
+          scene.physics.add.existing(enemy);
+          enemy.body.setVelocity(enemySpeed * (Math.random() > 0.5 ? 1 : -1), 20 + level * 5);
+          enemy.body.setBounce(1);
+          enemy.body.setCollideWorldBounds(true);
+          enemies.add(enemy);
+
+          // Animation pulsation
+          scene.tweens.add({
+            targets: enemy,
+            scaleX: 1.2,
+            scaleY: 1.2,
+            duration: 500,
+            yoyo: true,
+            repeat: -1
+          });
+        }
+      }
+    }
+
+    function fireBullet(scene) {
+      const bullet = scene.add.rectangle(player.x, player.y - 20, 4, 15, 0xffff00);
+      scene.physics.add.existing(bullet);
+      bullet.body.setVelocity(0, -400);
+      bullets.add(bullet);
+
+      // Effet de tir
+      const flash = scene.add.circle(player.x, player.y - 20, 10, 0xffff00, 0.8);
+      scene.tweens.add({
+        targets: flash,
+        alpha: 0,
+        scale: 2,
+        duration: 200,
+        onComplete: () => flash.destroy()
+      });
+    }
+
+    function hitEnemy(bullet, enemy) {
+      // Explosion
+      createExplosion(this, enemy.x, enemy.y);
+      
+      bullet.destroy();
+      enemy.destroy();
+      
+      score += 10 * level;
+      scoreText.setText('Score: ' + score);
+
+      // Chance de drop power-up
+      if (Math.random() < 0.1) {
+        spawnPowerup(this, enemy.x, enemy.y);
+      }
+    }
+
+    function hitPlayer(player, enemy) {
+      enemy.destroy();
+      lives--;
+      
+      const hearts = '❤️'.repeat(lives);
+      livesText.setText('Lives: ' + hearts);
+
+      // Flash rouge
+      player.setFillStyle(0xff0000);
+      this.time.delayedCall(100, () => {
+        player.setFillStyle(0x00ffff);
+      });
+
+      if (lives <= 0) {
+        gameOver(this);
+      }
+    }
+
+    function createExplosion(scene, x, y) {
+      for (let i = 0; i < 8; i++) {
+        const particle = scene.add.circle(x, y, 5, 0xff00ff);
+        const angle = (Math.PI * 2 * i) / 8;
+        const vx = Math.cos(angle) * 100;
+        const vy = Math.sin(angle) * 100;
+        
+        scene.physics.add.existing(particle);
+        particle.body.setVelocity(vx, vy);
+        
+        scene.tweens.add({
+          targets: particle,
+          alpha: 0,
+          scale: 0,
+          duration: 500,
+          onComplete: () => particle.destroy()
+        });
+      }
+    }
+
+    function spawnPowerup(scene, x, y) {
+      const powerup = scene.add.star(x, y, 5, 10, 20, 0x00ff00);
+      scene.physics.add.existing(powerup);
+      powerup.body.setVelocity(0, 50);
+      powerups.add(powerup);
+
+      scene.tweens.add({
+        targets: powerup,
+        angle: 360,
+        duration: 2000,
+        repeat: -1
+      });
+    }
+
+    function collectPowerup(player, powerup) {
+      powerup.destroy();
+      
+      // Rapid fire pendant 5 secondes
+      rapidFire = true;
+      if (rapidFireTimer) rapidFireTimer.remove();
+      
+      rapidFireTimer = this.time.delayedCall(5000, () => {
+        rapidFire = false;
+      });
+
+      // Effet visuel
+      player.setFillStyle(0x00ff00);
+      this.time.delayedCall(200, () => {
+        player.setFillStyle(0x00ffff);
+      });
+    }
+
+    function nextLevel(scene) {
+      level++;
+      enemySpeed += 20;
+      
+      const levelText = scene.add.text(400, 300, 'LEVEL ' + level, {
+        fontSize: '64px',
+        fill: '#0ff',
+        fontStyle: 'bold'
+      }).setOrigin(0.5);
+
+      scene.tweens.add({
+        targets: levelText,
+        alpha: 0,
+        scale: 2,
+        duration: 2000,
+        onComplete: () => {
+          levelText.destroy();
+          createEnemyWave(scene);
+        }
+      });
+    }
+
+    function gameOver(scene) {
+      scene.physics.pause();
+      
+      const gameOverText = scene.add.text(400, 250, 'GAME OVER', {
+        fontSize: '72px',
+        fill: '#f00',
+        fontStyle: 'bold'
+      }).setOrigin(0.5);
+
+      const finalScore = scene.add.text(400, 330, 'Final Score: ' + score, {
+        fontSize: '32px',
+        fill: '#0ff',
+        fontStyle: 'bold'
+      }).setOrigin(0.5);
+
+      const restartText = scene.add.text(400, 400, 'Cliquez pour recommencer', {
+        fontSize: '24px',
+        fill: '#fff',
+        fontStyle: 'bold'
+      }).setOrigin(0.5);
+
+      scene.tweens.add({
+        targets: restartText,
+        alpha: 0.3,
+        duration: 500,
+        yoyo: true,
+        repeat: -1
+      });
+
+      scene.input.once('pointerdown', () => {
+        score = 0;
+        lives = 3;
+        level = 1;
+        enemySpeed = 50;
+        rapidFire = false;
+        scene.scene.restart();
+      });
+    }
+  </script>
+</body>
+</html>
